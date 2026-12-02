@@ -8,7 +8,7 @@ RASPBERRY PI 5
 Hostname                                 : setinel
 SSH                                       : enabled, password auth (scripts/configure-network.sh)
 
-  NIC 1 - OT / PLC network (onboard Ethernet, "eth0" on this Pi):
+  NIC 1 - PC link on the OT subnet (onboard Ethernet, "eth0" on this Pi):
     Static IP      : 192.168.1.40   [VERIFIED on real hardware]
     Subnet mask    : /24 (255.255.255.0)
     Gateway        : none (isolated OT segment, direct cable to PC)
@@ -20,7 +20,36 @@ SSH                                       : enabled, password auth (scripts/conf
                      scripts/eth0-stable-watch.sh, and
                      systemd/eth0-stable-watch.service)
 
-  NIC 2 - BAS / BACnet network (not yet added - single NIC for now):
+  NIC 1b - PLC link (USB 3.0-to-Ethernet adapter, blue USB port, "eth1"):
+    Adapter        : Realtek RTL8153, driver r8152, MAC 00:e0:4c:68:0f:48
+                     [detected on real hardware]
+    IP             : 192.168.1.41/32 plus host route 192.168.1.30/32 dev eth1
+                     (no subnet route, so ONLY PLC traffic uses the adapter;
+                     eth0 keeps 192.168.1.0/24 for the PC link)
+    Gateway        : none
+    Set by         : NetworkManager profile "plc-link" (IPv6 off), stored in
+                     /etc/NetworkManager/system-connections/plc-link.nmconnection
+                     autoconnect-priority 10 is required: the netplan-eth0
+                     profile is not tied to a port (match: {}), so without it
+                     the adapter could pick up eth0's settings when the PC
+                     cable is unplugged.
+                     Do NOT use scripts/configure-network.sh for this NIC -- it
+                     always configures the first Ethernet device (eth0).
+    Name stability : eth1 is stable while this is the only USB NIC (the onboard
+                     macb driver is built into the kernel, so it is always
+                     eth0). If a 2nd USB NIC is added (e.g. NIC 2), bind
+                     plc-link to the adapter's MAC (ethernet.mac-address).
+    Link stability : auto-negotiation (eth0's 100Mb/s/EEE fix is not applied
+                     to eth1)
+    Status         : configured 24NOV2026; routing tested on the Pi with a
+                     simulated PLC [NOT YET VERIFIED against the real PLC -
+                     not cabled yet]
+    Check (cabled) : ip route get 192.168.1.30   (must show "dev eth1")
+                     ping -c 3 192.168.1.30
+    Phase 2 note   : superseded in Phase 2 if using an unmanaged switch on
+                     eth0 -- see PHASE 2 NETWORK PLAN below.
+
+  NIC 2 - BAS / BACnet network (not yet added):
     Static IP      : 192.168.10.50  [NOT YET APPLIED]
     Subnet mask    : /24 (255.255.255.0)
     Gateway        : (none set - set SENTINEL_GATEWAY if this VLAN has a router)
@@ -42,9 +71,37 @@ SSH                                       : enabled, password auth (scripts/conf
                      stability, or VNC (wayvnc), which all work already
                      without it. Recommend disabling wlan0 before go-live.
 
+PHASE 2 NETWORK PLAN - UNMANAGED SWITCH ON BUILT-IN RJ45 (eth0)
+-----------------------------------------------------------------------
+  Status           : [PLANNED FOR PHASE 2 - recorded 02DEC2026, NOT YET APPLIED]
+  Topology         : Unmanaged Ethernet switch shared by all OT/PLC devices:
+                       - Switch port 1 <-> PC (static 192.168.1.x/24; avoid .30 and .40)
+                       - Switch port 2 <-> PLC (192.168.1.30/24, TCP 44818)
+                       - Switch port 3 <-> Pi built-in RJ45 "eth0" (192.168.1.40/24)
+  Why this works   : - All three sit on the same 192.168.1.0/24 subnet.
+                     - Sentinel (src/sentinel/plc_poller.py) polls by IP, not by
+                       hardware interface, so Linux routes 192.168.1.30 out eth0.
+                     - 500 ms batched CIP polling uses only a few kbps; eth0's
+                       forced 100Mb/s Full-Duplex (EEE off) negotiates cleanly
+                       with any 10/100 or Gigabit unmanaged switch alongside SSH,
+                       VNC (192.168.1.40:5900), and RSLogix 5000 from the PC.
+  Cutover steps    : 1. Unplug the Realtek RTL8153 USB-to-Ethernet adapter (eth1).
+                        (Save this adapter for NIC 2 / BAS BACnet 192.168.10.50/24.)
+                     2. Disable or delete the old "plc-link" NetworkManager profile
+                        on the Pi so its 192.168.1.30/32 -> eth1 host route cannot
+                        hijack PLC traffic:
+                          sudo nmcli connection down plc-link 2>/dev/null || true
+                          sudo nmcli connection modify plc-link connection.autoconnect no
+                          # or remove completely: sudo nmcli connection delete plc-link
+                     3. Verify routing and reachability from the Pi:
+                          ip route get 192.168.1.30
+                          # MUST show: 192.168.1.30 dev eth0 src 192.168.1.40
+                          ping -c 3 192.168.1.30
+                     4. Update NIC 1 / NIC 1b / PLCs entries above once applied.
+
 PLCs (Allen-Bradley RSLogix 5000 v17, EtherNet/IP CIP, TCP port 44818)
 -----------------------------------------------------------------------
-  plc1  SIGMA_ALDRICH 192.168.1.30   slot 0   [IP given by site; NOT reachable from the Pi yet - see below]
+  plc1  SIGMA_ALDRICH 192.168.1.30   slot 0   [IP given by site; reached via eth1 / USB adapter (NIC 1b); PLC not cabled yet]
 
   Deployed on the Pi (hostname setinel) as systemd service `sentinel` in --log-only
   mode (no BACnet until NIC 2 / BMS exist). Daily door-event CSVs are written to
@@ -57,8 +114,13 @@ VNC REMOTE DESKTOP (wayvnc, over eth0 static IP)
                    Wayland compositor, not X11; raspi-config enables wayvnc
                    automatically for this. RealVNC package is present but
                    unused/disabled -- it can't find an X server to serve.)
-  Auth           : PAM (your real Linux login: admin / see
-                   LOGIN-INFO-local-only.txt), NOT a separate VNC password
+  Auth           : wayvnc's own username + password since 24NOV2026 (set in
+                   /etc/wayvnc/config with enable_pam=false; file root:vnc 640)
+                   -- see LOGIN-INFO-local-only.txt. NOT the Linux login any
+                   more: changing the Pi password with passwd does not change it.
+                   Previous PAM config kept as /etc/wayvnc/config.bak-pam-20261124
+                   (to revert: copy it back over config, then
+                   sudo systemctl restart wayvnc)
   Service        : systemctl status wayvnc.service (active, enabled)
 
 BACNET/IP SERVER (Siemens Apogee / Insight BMS side, UDP port 47808)
