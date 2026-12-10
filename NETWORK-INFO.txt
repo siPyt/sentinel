@@ -7,6 +7,16 @@ RASPBERRY PI 5
 --------------
 Hostname                                 : setinel
 SSH                                       : enabled, password auth (scripts/configure-network.sh)
+SSH key login (from the office PC)        : set up 10DEC2026 -- no password needed for SSH
+    PC private key : C:\Users\Chero\.ssh\id_ed25519  (public key comment "sentinel-pc")
+    Installed in   : /home/admin/.ssh/authorized_keys on the Pi
+    Connect        : ssh sentinel      (alias in C:\Users\Chero\.ssh\config)
+                     or: ssh admin@192.168.1.40
+    Path           : PC 192.168.1.111 (Ethernet 2) -> Pi eth0 192.168.1.40 (direct cable)
+    sudo           : still asks for the admin password (run as: ssh -t sentinel "sudo ...")
+    Revoke         : delete the "sentinel-pc" line from /home/admin/.ssh/authorized_keys
+    Recovery tool  : /home/admin/eth1-recover.sh  (sudo bash ~/eth1-recover.sh) -- bounces /
+                     USB-resets / speed-forces the PLC adapter eth1 and finds the PLC IP
 
   NIC 1 - PC link on the OT subnet (onboard Ethernet, "eth0" on this Pi):
     Static IP      : 192.168.1.40   [VERIFIED on real hardware]

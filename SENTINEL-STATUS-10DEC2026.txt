@@ -1,0 +1,94 @@
+SENTINEL - WHERE WE ARE AT  (saved 10DEC2026 12:21 CST)
+=======================================================
+
+1. SENTINEL PI HEALTH - checked remotely over SSH at 12:20 on 10DEC2026: POWERED ON AND HEALTHY
+----------------------------------------------------------------------------------------------
+- Uptime          : 8 days 2 h (running since 02DEC2026 ~10:08), no reboots or crashes
+- CPU temperature : 47.7 C, throttled=0x0 (no under-voltage or overheating, ever)
+- Memory          : 971 MB used of 15 GB
+- SD card         : 7.6 GB used of 117 GB (7 %)
+- Services        : sentinel, wayvnc (VNC), sentinel-learn.timer, eth0-stable-watch,
+                    tinyproxy, ssh  -> all ACTIVE; no failed services
+- sentinel service: running since 02DEC2026 10:08:49, 0 restarts, --log-only mode
+- Polling         : CONFIRMED automatic. /api/status at 12:21 showed PLC SIGMA_ALDRICH ip 192.168.1.30,
+                    status OFFLINE, 58,271 failed attempts, "reconnect backoff hold-off". It retries
+                    every 1-2-5-10 s forever (ARP requests for .30 cycling on eth0), so it reconnects
+                    by itself the moment the PLC is reachable - no restart needed (unless the IP changes).
+- Cockpit page    : http://127.0.0.1:8080/ answers (HTTP 200)
+- Ledger          : /var/lib/sentinel/ledger/ledger.jsonl, 26 records
+- Day logs        : last day file 02DEC2026.xlsx (no door events since: PLC not connected)
+- PC link (eth0)  : UP, 100 Mb/s full duplex, auto-negotiation ON (advertising 100/Full only,
+                    EEE off). This works with an unmanaged switch: no duplex mismatch.
+
+2. WHY THE COCKPIT SHOWS "PLC SIGMA_ALDRICH: OFFLINE" / 42 doors UNKNOWN
+------------------------------------------------------------------------
+ROOT CAUSE: no physical link between the Pi's USB-to-Ethernet adapter (eth1) and the PLC.
+- USB adapter      : detected (Realtek RTL8153) and working
+- eth1             : DOWN, NO-CARRIER, 0 packets in/out since boot. The adapter sees nothing
+                     electrically on its cable.
+- Remote recovery  : ~/eth1-recover.sh run with sudo at 12:16 -> link bounce, USB reset
+                     (adapter re-enumerated OK), forced 100/Full, forced 10/Half:
+                     NO LINK in every case.
+- Conclusion       : cannot be fixed from software. One of these on site:
+                       * cable unplugged or not seated at one end
+                       * cable in a port that is not the PLC's EtherNet/IP port
+                         (needs the Ethernet module's RJ45, e.g. 1756-ENBT/EN2T, not USB/serial/DH+)
+                       * bad patch cable
+                       * PLC Ethernet module / rack not powered
+- PLC IP OPEN QUESTION: Sentinel is configured for 192.168.1.30 (site-provided, never verified).
+  User believes the PLC is 192.168.1.10. Read it off the Ethernet module's front display on site.
+
+3. PLAN WHEN ON SITE: UNMANAGED SWITCH (replaces the USB adapter)
+----------------------------------------------------------------
+Topology (everything on 192.168.1.0/24):
+    Switch port 1  <->  PC              (192.168.1.111 - keep; must not be .10, .30 or .40)
+    Switch port 2  <->  PLC Ethernet port (192.168.1.30 or .10, TCP 44818)
+    Switch port 3  <->  Pi BUILT-IN RJ45 "eth0" (192.168.1.40)
+
+On site (only physical steps needed):
+  [ ] 1. Unplug the USB-to-Ethernet adapter from the Pi (keep it for future NIC 2 / BACnet).
+  [ ] 2. Power the switch; cable PC, PLC Ethernet port and Pi built-in RJ45 into it.
+  [ ] 3. Confirm a link light on ALL THREE switch ports. If the PLC's port stays dark,
+         the problem is the PLC cable/port/power (same fault as today) - swap the cable.
+  [ ] 4. Read the PLC IP from the Ethernet module display (.10 or .30?).
+  [ ] 5. From the PC: ping 192.168.1.40 (Pi) and ping the PLC IP.
+
+Remote (done from the PC over SSH afterwards - no need to stay on site):
+  [ ] 6. Disable the old USB-adapter profile so it can never steal PLC traffic:
+            ssh -t sentinel "sudo nmcli connection modify plc-link connection.autoconnect no; sudo nmcli connection down plc-link"
+  [ ] 7. Check routing on the Pi:  ip route get <PLC IP>   -> must show "dev eth0 src 192.168.1.40"
+  [ ] 8. If the PLC is .10 (not .30): change ip_address in /opt/sentinel/config.yaml to
+         192.168.1.10 (needs sudo), then: sudo systemctl restart sentinel
+  [ ] 9. Verify: cockpit badge PLC ONLINE, doors show CLOSED/OPEN, journalctl -u sentinel clean,
+         a new day file appears in /home/admin/Desktop/AirlockLogs.
+  [ ] 10. Update NETWORK-INFO.txt (NIC 1b retired, PLC IP verified) and config.airlocks.example.yaml.
+
+4. REMOTE ACCESS (set up 10DEC2026)
+-----------------------------------
+- From this PC:  ssh sentinel   (alias in C:\Users\Chero\.ssh\config -> admin@192.168.1.40)
+- Key login, no password: PC key C:\Users\Chero\.ssh\id_ed25519 ("sentinel-pc"),
+  installed in /home/admin/.ssh/authorized_keys on the Pi.
+- sudo still asks for the admin password:  ssh -t sentinel "sudo <command>"
+- VNC desktop: 192.168.1.40:5900 (wayvnc's own login)
+- The PRIVATE key (id_ed25519) is password-equivalent: never put it in this git folder.
+- Health check script (no sudo):
+    Get-Content C:\Users\Chero\Desktop\sentinel\scripts\sentinel_health.sh -Raw | ssh sentinel "tr -d '\r' | bash"
+
+5. OTHER OPEN ITEMS (not blocking)
+---------------------------------
+- RTC BATTERY (checked 12:29): battery CONNECTED and holding, 2.62 V. It kept the time through the
+  last power-off (02DEC boot: kernel set the clock from the RTC to the correct time).
+  Charging is OFF (charging_voltage = 0, no rtc_bbat_vchg in /boot/firmware/config.txt).
+    * If it is the official Raspberry Pi RTC battery (rechargeable Li-Mn ML-2020), enable trickle
+      charge: add  dtparam=rtc_bbat_vchg=3000000  to /boot/firmware/config.txt and reboot.
+    * If it is a non-rechargeable coin cell (CR2032 adapter): do NOT enable charging.
+  RTC was 24 s behind the system clock (RTC is only rewritten when NTP is synced, which never
+  happens here). FIXED 12:32 10DEC2026 with:  ssh -t sentinel "sudo busybox hwclock -w -u -f /dev/rtc0"
+  (Debian 13 has no hwclock binary; use the busybox one). RTC and system clock now identical.
+  Repeat every few months until the Pi has a time source (e.g. sync from the PC).
+- Clock NOT time-synchronised (NTP: no) - wlan0 guest Wi-Fi portal never accepted, so no
+  time server. Pi clock currently matches the PC; log timestamps rely on it. Consider a
+  local time source or accepting the portal before go-live.
+- wlan0 still connected to the guest Wi-Fi (10.170.16.135); recommended to disable before go-live.
+- BACnet/BMS side (NIC 2, 192.168.10.50) not added yet; Sentinel stays in --log-only mode.
+
