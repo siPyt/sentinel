@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Sentinel Wi-Fi
+Comment=Join Wi-Fi, sign in to guest portal, and check time online
+Exec=/opt/sentinel/sentinel-wifi-ui.sh
+Icon=network-wireless
+Terminal=false
+Categories=Utility;Network;

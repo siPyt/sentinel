@@ -69,6 +69,14 @@ SSH key login (from the office PC)        : set up 10DEC2026 -- no password need
   wlan0 - incidental Wi-Fi, NOT part of the production design:
     Status         : connected via DHCP (10.170.16.x/22), SSID is a guest
                      network with a click-through "Accept" portal.
+    DHCP IP note   : DHCP lease in 10.170.16.0/22 (10.170.16.1 - 10.170.19.254).
+                     While wlan0 stays connected, NetworkManager renews the
+                     lease so the Pi keeps the same 10.170.x.x IP (even when
+                     the guest portal sign-in expires). Reconnecting after a
+                     longer disconnect or recreating the profile can assign a
+                     new 10.170.x.x IP unless IT gives wlan0's MAC a static
+                     DHCP lease / MAC allowlist. eth0 (192.168.1.40) and
+                     127.0.0.1:8082 are unaffected either way.
     KNOWN ISSUE    : the portal has not been accepted for this device, so
                      wlan0 has link-layer connectivity but no real internet
                      access -- `apt-get update`/`install` over wlan0 fails
@@ -80,6 +88,36 @@ SSH key login (from the office PC)        : set up 10DEC2026 -- no password need
                      internet -- it is not needed for SSH, static-IP, link
                      stability, or VNC (wayvnc), which all work already
                      without it. Recommend disabling wlan0 before go-live.
+    Pending add-on : see PENDING: SENTINEL WI-FI CONTROL & MONITOR below.
+
+PENDING: SENTINEL WI-FI CONTROL & MONITOR (ported from PAMS)
+-----------------------------------------------------------------------
+  Status           : [PENDING ON REPO - ready 10DEC2026, NOT YET INSTALLED ON PI]
+  Files            : - scripts/sentinel-wifi          -> /usr/local/sbin/sentinel-wifi
+                     - scripts/sentinel_wifi.py       -> /opt/sentinel/sentinel_wifi.py
+                     - scripts/sentinel-wifi-ui.sh    -> /opt/sentinel/sentinel-wifi-ui.sh
+                     - scripts/sentinel-wifi.desktop  -> ~/Desktop/Sentinel Wi-Fi.desktop
+                     - systemd/sentinel-wifi.service  -> /etc/systemd/system/sentinel-wifi.service
+                     - scripts/install-wifi.sh        (run on Pi as root)
+                     - scripts/deploy-wifi-to-pi.ps1  (run from PC over SSH)
+  What it provides : - Standalone service `sentinel-wifi.service` (user `sentinel-wifi`),
+                       completely separate from `sentinel.service` and `config.yaml`.
+                     - Local web UI on http://127.0.0.1:8082/ (scan/join/disconnect/
+                       forget Wi-Fi, captive-portal sign-in link, Time online log).
+                     - 30 s transition monitor writing only state changes to
+                       /var/lib/sentinel-wifi/wifi_log.jsonl (minimal SD wear).
+                     - Rejects any Wi-Fi subnet overlapping wired links (192.168.1.0/24).
+  Deploy later     : From Windows PC once connected to the Pi:
+                       .\scripts\deploy-wifi-to-pi.ps1
+                     Or directly on the Pi after `git pull`:
+                       sudo bash scripts/install-wifi.sh
+  Use / check      : - On Pi desktop / VNC (192.168.1.40:5900): open "Sentinel Wi-Fi".
+                       Clicking "Sign in to the guest portal..." opens in the Pi's
+                       Chromium (through tinyproxy, so it signs in the Pi; enter the
+                       internet-gate login from LOGIN-INFO-local-only.txt if asked).
+                     - From PC over SSH:
+                         ssh sentinel sentinel-wifi-status
+                         ssh -L 8082:127.0.0.1:8082 sentinel   (open http://127.0.0.1:8082/)
 
 PHASE 2 NETWORK PLAN - UNMANAGED SWITCH ON BUILT-IN RJ45 (eth0)
 -----------------------------------------------------------------------

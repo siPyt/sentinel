@@ -1,0 +1,104 @@
+#!/bin/bash
+# sentinel-wifi - join / leave a Wi-Fi network on wlan0 (NetworkManager). Root helper.
+#
+# Installed to /usr/local/sbin/sentinel-wifi by scripts/install-wifi.sh and run through ONE narrow sudo
+# rule by the Sentinel Wi-Fi service (user sentinel-wifi), so the Wi-Fi page can put the Pi on a
+# (guest) network for internet access. Ported from the PAMS pams-wifi helper.
+#
+#   sentinel-wifi scan                     rescan + list networks (IN-USE:SSID:SIGNAL:SECURITY, nmcli terse)
+#   sentinel-wifi list                     list without rescanning
+#   sentinel-wifi connect <ssid> [hidden]  password on STDIN (blank line for an open network)
+#   sentinel-wifi disconnect
+#   sentinel-wifi forget <ssid>            removes a profile this tool created (sentinel-wifi-<ssid>) only
+#
+# Safety:
+# - Only ever touches wlan0 and profiles named sentinel-wifi-*. eth0 (PC/PLC link 192.168.1.0/24), eth1
+#   and their NetworkManager profiles are never modified.
+# - A network that hands out an address in the same range as any wired link (e.g. 192.168.1.x) is
+#   disconnected and deleted straight away, so Wi-Fi can never steal the PLC route.
+# - The password is read from STDIN, never this script's argv. (nmcli itself receives it as an
+#   argument for a moment while joining - same as PAMS; the Pi has no other interactive users.)
+#
+# NOTE: if you edit this on Windows, strip CRLF before deploying (install-wifi.sh does this for you).
+set -u
+IFACE="${SENTINEL_WIFI_IFACE:-wlan0}"
+PREFIX="sentinel-wifi-"
+cmd="${1:-}"
+
+die() { echo "$*" >&2; exit "${2:-1}"; }
+
+check_ssid() {
+  local s="$1"
+  [ -n "$s" ] || die "ssid required" 2
+  [ "${#s}" -le 32 ] || die "ssid too long" 2
+  case "$s" in -*) die "invalid ssid" 2 ;; esac
+  case "$s" in *[[:cntrl:]]*) die "invalid ssid" 2 ;; esac
+}
+
+# True (exit 0) when wlan0's IPv4 network overlaps the network of any other (wired) interface.
+overlaps_other_link() {
+  python3 - "$IFACE" <<'PY'
+import ipaddress, subprocess, sys
+iface = sys.argv[1]
+def nets(dev):
+    out = subprocess.run(["ip", "-4", "-o", "addr", "show", "dev", dev], capture_output=True, text=True).stdout
+    return [ipaddress.ip_interface(l.split()[3]).network for l in out.splitlines() if len(l.split()) > 3]
+wl = nets(iface)
+others = []
+for line in subprocess.run(["ip", "-o", "link", "show"], capture_output=True, text=True).stdout.splitlines():
+    name = line.split(":")[1].strip().split("@")[0]
+    if name in (iface, "lo") or name.startswith(("docker", "br-", "veth")):
+        continue
+    others += nets(name)
+sys.exit(0 if any(a.overlaps(b) for a in wl for b in others) else 1)
+PY
+}
+
+case "$cmd" in
+  scan)
+    nmcli dev wifi rescan ifname "$IFACE" >/dev/null 2>&1 || true
+    sleep 3
+    nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list ifname "$IFACE" --rescan no
+    ;;
+  list)
+    nmcli -t -f IN-USE,SSID,SIGNAL,SECURITY dev wifi list ifname "$IFACE" --rescan no
+    ;;
+  connect)
+    ssid="${2:-}"; hidden="${3:-}"
+    check_ssid "$ssid"
+    IFS= read -r pass || pass=""
+    [ "${#pass}" -le 63 ] || die "password too long" 2
+    case "$pass" in *[[:cntrl:]]*) die "invalid password" 2 ;; esac
+    name="$PREFIX$ssid"
+    nmcli radio wifi on >/dev/null 2>&1 || true
+    nmcli connection delete id "$name" >/dev/null 2>&1 || true
+    args=(--wait 30 dev wifi connect "$ssid" ifname "$IFACE" name "$name")
+    [ -n "$pass" ] && args+=(password "$pass")
+    [ "$hidden" = "hidden" ] && args+=(hidden yes)
+    if ! out="$(nmcli "${args[@]}" 2>&1)"; then
+      nmcli connection delete id "$name" >/dev/null 2>&1 || true
+      [ -n "$pass" ] && out="${out//"$pass"/***}"
+      die "$out" 1
+    fi
+    if overlaps_other_link; then
+      nmcli connection down id "$name" >/dev/null 2>&1 || true
+      nmcli connection delete id "$name" >/dev/null 2>&1 || true
+      die "That network uses the same IP range as a wired link (eth0 PLC/PC link is 192.168.1.x). Disconnected to protect the PLC connection." 3
+    fi
+    logger -t sentinel-wifi "connected wlan0 to a wifi network (profile $name)" 2>/dev/null || true
+    echo ok
+    ;;
+  disconnect)
+    nmcli dev disconnect "$IFACE" >/dev/null 2>&1 || die "nothing to disconnect"
+    echo ok
+    ;;
+  forget)
+    ssid="${2:-}"
+    check_ssid "$ssid"
+    nmcli connection delete id "$PREFIX$ssid" >/dev/null 2>&1 || die "no saved network created by Sentinel Wi-Fi with that name"
+    echo ok
+    ;;
+  *)
+    die "usage: sentinel-wifi scan | list | connect <ssid> [hidden] | disconnect | forget <ssid>" 2
+    ;;
+esac

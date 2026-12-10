@@ -1,0 +1,48 @@
+# sentinel-wifi.service -- standalone Wi-Fi control page and 30 s time-online monitor.
+#
+# Runs completely separate from sentinel.service (door monitoring / PLC polling).
+# Serves http://127.0.0.1:8082/ (loopback only) and logs wlan0 state changes to
+# /var/lib/sentinel-wifi/wifi_log.jsonl.
+#
+# Install with: sudo bash scripts/install-wifi.sh
+
+[Unit]
+Description=Sentinel Wi-Fi - guest portal login and time-online monitor
+Documentation=file:///opt/sentinel/README.md
+After=NetworkManager.service network-online.target
+Wants=NetworkManager.service
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=sentinel-wifi
+Group=sentinel-wifi
+WorkingDirectory=/opt/sentinel
+ExecStart=/usr/bin/python3 /opt/sentinel/sentinel_wifi.py serve --port 8082
+Restart=always
+RestartSec=5
+TimeoutStopSec=10
+
+StandardOutput=journal
+StandardError=journal
+
+# State directory: /var/lib/sentinel-wifi (owned by sentinel-wifi:sentinel-wifi, world-readable)
+StateDirectory=sentinel-wifi
+StateDirectoryMode=0755
+
+# Hardening compatible with `sudo -n /usr/local/sbin/sentinel-wifi`
+# (Do NOT set NoNewPrivileges=true, RestrictSUIDSGID=true, or an empty CapabilityBoundingSet=,
+# because setuid `sudo` needs privilege transition to run the narrow NetworkManager helper.)
+ProtectSystem=full
+ProtectHome=yes
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectKernelLogs=true
+ProtectControlGroups=true
+ProtectClock=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

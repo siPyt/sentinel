@@ -92,3 +92,15 @@ Remote (done from the PC over SSH afterwards - no need to stay on site):
 - wlan0 still connected to the guest Wi-Fi (10.170.16.135); recommended to disable before go-live.
 - BACnet/BMS side (NIC 2, 192.168.10.50) not added yet; Sentinel stays in --log-only mode.
 
+6. PENDING CHANGE READY TO DOWNLOAD/DEPLOY: SENTINEL WI-FI (added 10DEC2026)
+--------------------------------------------------------------------------
+Ported from PAMS (`pams-wifi` + `_wifi_monitor_loop`), isolated from `sentinel.service`:
+- Files: `scripts/sentinel-wifi`, `scripts/sentinel_wifi.py`, `scripts/sentinel-wifi-ui.sh`,
+  `scripts/sentinel-wifi.desktop`, `systemd/sentinel-wifi.service`, `scripts/install-wifi.sh`,
+  `scripts/deploy-wifi-to-pi.ps1`.
+- Provides `http://127.0.0.1:8082/` (scan/join/guest-portal link/Time online) + 30 s change-only
+  logging to `/var/lib/sentinel-wifi/wifi_log.jsonl` + `192.168.1.x` overlap protection.
+- NOT YET INSTALLED ON THE PI. Once connected to the Pi, run from this PC:
+    .\scripts\deploy-wifi-to-pi.ps1
+  (or `git pull` on the Pi and run `sudo bash scripts/install-wifi.sh`).
+
